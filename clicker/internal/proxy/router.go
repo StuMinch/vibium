@@ -63,8 +63,15 @@ func NewRouter(headless bool) *Router {
 }
 
 // OnClientConnect is called when a new client connects.
-// It launches a browser and establishes a BiDi connection.
+// It launches a browser or initializes a mobile session based on path.
 func (r *Router) OnClientConnect(client *ClientConn) {
+	if client.Path == "/mobile" {
+		fmt.Printf("[router] Client %d connected for mobile session\n", client.ID)
+		session := NewMobileSession(client)
+		r.sessions.Store(client.ID, session)
+		return
+	}
+
 	fmt.Printf("[router] Launching browser for client %d...\n", client.ID)
 
 	// Launch browser
@@ -112,7 +119,7 @@ func (r *Router) OnClientConnect(client *ClientConn) {
 }
 
 // OnClientMessage is called when a message is received from a client.
-// It handles custom vibium: extension commands or forwards to the browser.
+// It handles custom command routing for browser and mobile sessions.
 func (r *Router) OnClientMessage(client *ClientConn, msg string) {
 	sessionVal, ok := r.sessions.Load(client.ID)
 	if !ok {
@@ -120,41 +127,46 @@ func (r *Router) OnClientMessage(client *ClientConn, msg string) {
 		return
 	}
 
-	session := sessionVal.(*BrowserSession)
-
-	session.mu.Lock()
-	if session.closed {
+	switch session := sessionVal.(type) {
+	case *MobileSession:
+		r.handleMobileMessage(session, msg)
+	case *BrowserSession:
+		session.mu.Lock()
+		if session.closed {
+			session.mu.Unlock()
+			return
+		}
 		session.mu.Unlock()
-		return
-	}
-	session.mu.Unlock()
 
-	// Parse the command to check for custom vibium: extension methods
-	var cmd bidiCommand
-	if err := json.Unmarshal([]byte(msg), &cmd); err != nil {
-		// Can't parse, forward as-is
+		// Parse the command to check for custom vibium: extension methods
+		var cmd bidiCommand
+		if err := json.Unmarshal([]byte(msg), &cmd); err != nil {
+			// Can't parse, forward as-is
+			if err := session.BidiConn.Send(msg); err != nil {
+				fmt.Printf("[router] Failed to send to browser for client %d: %v\n", client.ID, err)
+			}
+			return
+		}
+
+		// Handle vibium: extension commands (per WebDriver BiDi spec for extensions)
+		switch cmd.Method {
+		case "vibium:click":
+			r.handleVibiumClick(session, cmd)
+			return
+		case "vibium:type":
+			r.handleVibiumType(session, cmd)
+			return
+		case "vibium:find":
+			r.handleVibiumFind(session, cmd)
+			return
+		}
+
+		// Forward standard BiDi commands to browser
 		if err := session.BidiConn.Send(msg); err != nil {
 			fmt.Printf("[router] Failed to send to browser for client %d: %v\n", client.ID, err)
 		}
-		return
-	}
-
-	// Handle vibium: extension commands (per WebDriver BiDi spec for extensions)
-	switch cmd.Method {
-	case "vibium:click":
-		r.handleVibiumClick(session, cmd)
-		return
-	case "vibium:type":
-		r.handleVibiumType(session, cmd)
-		return
-	case "vibium:find":
-		r.handleVibiumFind(session, cmd)
-		return
-	}
-
-	// Forward standard BiDi commands to browser
-	if err := session.BidiConn.Send(msg); err != nil {
-		fmt.Printf("[router] Failed to send to browser for client %d: %v\n", client.ID, err)
+	default:
+		fmt.Printf("[router] Unknown session type for client %d\n", client.ID)
 	}
 }
 

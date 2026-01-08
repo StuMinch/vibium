@@ -30,6 +30,8 @@ type ClientConn struct {
 	mu     sync.Mutex
 	closed bool
 	server *Server
+	Path   string
+	Query  string
 }
 
 // ServerOption configures a Server.
@@ -137,6 +139,8 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		ID:     s.nextID.Add(1),
 		conn:   conn,
 		server: s,
+		Path:   r.URL.Path,
+		Query:  r.URL.RawQuery,
 	}
 
 	s.clients.Store(client.ID, client)

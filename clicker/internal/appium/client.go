@@ -110,6 +110,23 @@ func (c *Client) Quit() error {
 	return nil
 }
 
+// SetLocation sets the device geolocation.
+func (c *Client) SetLocation(lat, lon, alt float64) error {
+	reqBody := map[string]interface{}{
+		"location": map[string]interface{}{
+			"latitude":  lat,
+			"longitude": lon,
+			"altitude":  alt,
+		},
+	}
+	return c.post(fmt.Sprintf("/session/%s/location", c.SessionID), reqBody, nil)
+}
+
+// PerformActions performs W3C Actions.
+func (c *Client) PerformActions(actions map[string]interface{}) error {
+	return c.post(fmt.Sprintf("/session/%s/actions", c.SessionID), actions, nil)
+}
+
 // Helpers
 
 func (c *Client) post(path string, body interface{}, result interface{}) error {
